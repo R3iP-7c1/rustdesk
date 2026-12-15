@@ -572,7 +572,7 @@ jobs:
           mv $msi.FullName ../../SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.msi
           popd
           rm -r -fo ./rustdesk-msi
-          sha256sum ../../SignOutput/rustdesk-*.msi
+          sha256sum ./SignOutput/rustdesk-*.msi
 
       - name: Build pre-built MSI template
         # Two things this works around: preprocess.py rewrites res/msi in place, so the
