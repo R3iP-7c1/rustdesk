@@ -137,14 +137,18 @@ jobs:
           submodules: recursive
 
       - name: Add Git Bash to PATH
-        # Git for Windows only adds its cmd directory to PATH; shell: bash needs bash.exe from bin.
+        # Git for Windows only adds its cmd directory to PATH; shell: bash needs bash.exe from bin,
+        # and PowerShell steps use sha256sum from usr\bin.
         shell: powershell
         run: |
           $git = (Get-Command git.exe -ErrorAction Stop).Source
-          $gitBin = Join-Path (Split-Path (Split-Path $git -Parent) -Parent) 'bin'
+          $gitRoot = Split-Path (Split-Path $git -Parent) -Parent
+          $gitBin = Join-Path $gitRoot 'bin'
+          $gitUsrBin = Join-Path $gitRoot 'usr\bin'
           $bash = Join-Path $gitBin 'bash.exe'
           if (-not (Test-Path $bash)) { throw "bash.exe not found at $bash" }
-          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$gitBin`n")
+          if (-not (Test-Path $gitUsrBin)) { throw "Git usr\bin not found at $gitUsrBin" }
+          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$gitBin`n$gitUsrBin`n")
 
       - name: Rebrand as LiteRMM
         shell: bash
@@ -190,6 +194,20 @@ jobs:
             choco install unzip --yes --no-progress
             echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
           fi
+
+      - name: Ensure jq is available for Flutter
+        # subosito/flutter-action's setup.sh requires jq, which is on GitHub-hosted runners'
+        # PATH but not on the self-hosted Windows runner.
+        shell: powershell
+        run: |
+          if (-not (Get-Command jq.exe -ErrorAction SilentlyContinue)) {
+            $dir = Join-Path $env:RUNNER_TEMP 'jq'
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $jq = Join-Path $dir 'jq.exe'
+            Invoke-WebRequest -Uri 'https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe' -OutFile $jq
+            if ((Get-FileHash $jq -Algorithm SHA256).Hash -ne '7451fbbf37feffb9bf262bd97c54f0da558c63f0748e64152dd87b0a07b6d6ab') { throw 'jq.exe: SHA-256 mismatch' }
+            [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$dir`n")
+          }
 
       - name: Install flutter
         id: flutter
@@ -247,7 +265,7 @@ jobs:
           # The `main` release is re-uploaded in place: a new engine needs its hash here.
           if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'windows-x64-release.zip: SHA-256 mismatch' }
           Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
-          mv -Force windows-x64-release/*  C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+          mv -Force windows-x64-release/*  "${{ steps.flutter.outputs['CACHE-PATH'] }}/bin/cache/artifacts/engine/windows-x64-release/"
 
       - name: Patch flutter
         # x64 stays on Flutter 3.24.5, which needs the dropdown filter patch.
@@ -274,6 +292,12 @@ jobs:
         # `flutter pub get`, not `flutter packages pub get`: that one only forwards to `dart pub`.
         working-directory: flutter
         run: flutter pub get --enforce-lockfile
+
+      - name: Ensure Python is available for the build
+        # The build scripts, packaging steps and tests call python3, python and pip3.
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
@@ -477,6 +501,21 @@ jobs:
           popd
           mkdir -p ./SignOutput
           mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
+
+      - name: Ensure nuget is available for MSI
+        # The MSI build runs `nuget restore`, which is on GitHub-hosted runners' PATH but not
+        # guaranteed on the self-hosted Windows runner.
+        if: env.UPLOAD_ARTIFACT == 'true'
+        shell: powershell
+        run: |
+          if (-not (Get-Command nuget.exe -ErrorAction SilentlyContinue)) {
+            $dir = Join-Path $env:RUNNER_TEMP 'nuget'
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $nuget = Join-Path $dir 'nuget.exe'
+            Invoke-WebRequest -Uri 'https://dist.nuget.org/win-x86-commandline/v6.11.1/nuget.exe' -OutFile $nuget
+            if ((Get-FileHash $nuget -Algorithm SHA256).Hash -ne 'c0ddc9cb0633c4607da7e8028eb4f91248c8b74e45a68b0c79fcfa7d78c2a481') { throw 'nuget.exe: SHA-256 mismatch' }
+            [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$dir`n")
+          }
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
