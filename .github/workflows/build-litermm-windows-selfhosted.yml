@@ -150,6 +150,18 @@ jobs:
           if (-not (Test-Path $gitUsrBin)) { throw "Git usr\bin not found at $gitUsrBin" }
           [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$gitBin`n$gitUsrBin`n")
 
+      - name: Link target to persistent cargo cache
+        # CARGO_TARGET_DIR points outside the checkout because actions/checkout cleans the
+        # workspace; build.py and packaging steps still expect a relative target directory.
+        shell: powershell
+        run: |
+          $cache = $env:CARGO_TARGET_DIR
+          $link = Join-Path $env:GITHUB_WORKSPACE 'target'
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          if (-not (Test-Path -LiteralPath $link)) {
+            New-Item -ItemType Junction -Path $link -Target $cache | Out-Null
+          }
+
       - name: Rebrand as LiteRMM
         shell: bash
         run: |
@@ -629,5 +641,19 @@ jobs:
           files: |
             ./SignOutput/rustdesk-*.msi
             ./SignOutput/rustdesk-*.exe
+
+      - name: Remove target junction
+        # Remove the link before the next checkout, without touching the cargo cache it points to.
+        if: always()
+        shell: powershell
+        run: |
+          $link = Join-Path $env:GITHUB_WORKSPACE 'target'
+          if (Test-Path -LiteralPath $link) {
+            $item = Get-Item -LiteralPath $link -Force
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+              cmd /c rmdir "$link"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to remove target junction" }
+            }
+          }
 
   # The fallback for the flutter version, we use Sciter for 32bit Windows.
