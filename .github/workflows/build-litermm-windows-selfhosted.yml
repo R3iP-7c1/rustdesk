@@ -285,10 +285,15 @@ jobs:
         if: ${{ matrix.job.arch == 'x86_64' }}
         shell: bash
         run: |
-          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
-          cd $(dirname $(dirname $(which flutter)))
+          flutter_root=$(dirname $(dirname $(which flutter)))
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff "$flutter_root"
+          cd "$flutter_root"
           if [[ "3.24.5" == ${{env.FLUTTER_VERSION}} ]]; then
-            git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+            if git apply --reverse --check flutter_3.24.4_dropdown_menu_enableFilter.diff >/dev/null 2>&1; then
+              echo "Flutter dropdown patch already applied; skipping."
+            else
+              git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+            fi
           fi
 
       - name: Patch RustDesk sources for Flutter 3.44 (arm64)
