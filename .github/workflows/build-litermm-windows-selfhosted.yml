@@ -136,6 +136,16 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Add Git Bash to PATH
+        # Git for Windows only adds its cmd directory to PATH; shell: bash needs bash.exe from bin.
+        shell: powershell
+        run: |
+          $git = (Get-Command git.exe -ErrorAction Stop).Source
+          $gitBin = Join-Path (Split-Path (Split-Path $git -Parent) -Parent) 'bin'
+          $bash = Join-Path $gitBin 'bash.exe'
+          if (-not (Test-Path $bash)) { throw "bash.exe not found at $bash" }
+          [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$gitBin`n")
+
       - name: Rebrand as LiteRMM
         shell: bash
         run: |
