@@ -9,8 +9,19 @@ use std::sync::{Arc, Mutex};
 #[cfg(windows)]
 use std::time::Duration;
 
+fn should_hide_tray(app_name: &str, builtin_hide_tray: bool) -> bool {
+    app_name == "LiteRMM" || builtin_hide_tray
+}
+
+pub(crate) fn is_tray_hidden() -> bool {
+    should_hide_tray(
+        &crate::get_app_name(),
+        crate::ui_interface::get_builtin_option(keys::OPTION_HIDE_TRAY) == "Y",
+    )
+}
+
 pub fn start_tray() {
-    if crate::ui_interface::get_builtin_option(keys::OPTION_HIDE_TRAY) == "Y" {
+    if is_tray_hidden() {
         #[cfg(not(target_os = "macos"))]
         {
             return;
@@ -148,7 +159,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
         if let tao::event::Event::NewEvents(tao::event::StartCause::Init) = event {
             // for fixing https://github.com/rustdesk/rustdesk/discussions/10210#discussioncomment-14600745
             // so we start tray, but not to show it
-            if crate::ui_interface::get_builtin_option(keys::OPTION_HIDE_TRAY) == "Y" {
+            if is_tray_hidden() {
                 return;
             }
             // We create the icon once the event loop is actually running
@@ -315,4 +326,16 @@ fn load_icon_from_asset() -> Option<image::DynamicImage> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_hide_tray;
+
+    #[test]
+    fn litermm_hides_tray_without_builtin_setting() {
+        assert!(should_hide_tray("LiteRMM", false));
+        assert!(should_hide_tray("RustDesk", true));
+        assert!(!should_hide_tray("RustDesk", false));
+    }
 }

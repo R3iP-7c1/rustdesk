@@ -1385,12 +1385,20 @@ pub fn get_install_options() -> String {
     if let Some(printer) = printer {
         opts.insert(REG_NAME_INSTALL_PRINTER, printer);
     }
+    if crate::common::is_litermm() && !opts.contains_key(REG_NAME_INSTALL_DESKTOPSHORTCUTS) {
+        opts.insert(REG_NAME_INSTALL_DESKTOPSHORTCUTS, "0".to_owned());
+    }
     serde_json::to_string(&opts).unwrap_or("{}".to_owned())
 }
 
 pub fn get_silent_install_options(printer_override: Option<bool>) -> &'static str {
+    let litermm = crate::common::is_litermm();
     if !is_win_10_or_greater() {
-        return "desktopicon startmenu";
+        return if litermm {
+            "startmenu"
+        } else {
+            "desktopicon startmenu"
+        };
     }
 
     let install_printer = match printer_override {
@@ -1407,7 +1415,13 @@ pub fn get_silent_install_options(printer_override: Option<bool>) -> &'static st
         }
     };
     if install_printer {
-        "desktopicon startmenu printer"
+        if litermm {
+            "startmenu printer"
+        } else {
+            "desktopicon startmenu printer"
+        }
+    } else if litermm {
+        "startmenu"
     } else {
         "desktopicon startmenu"
     }
@@ -1775,7 +1789,7 @@ if exist \"{tmp_path}\\{app_name} Tray.lnk\" del /f /q \"{tmp_path}\\{app_name} 
         Config::set_option("api-server".into(), lic.api);
     }
 
-    let tray_shortcuts = if config::is_outgoing_only() {
+    let tray_shortcuts = if config::is_outgoing_only() || crate::common::is_litermm() {
         "".to_owned()
     } else {
         format!("
@@ -3456,14 +3470,19 @@ fn get_install_service_commands(path: &str, exe: &str) -> ResultType<InstallComm
     }
     let (tray_shortcut_commands, tray_shortcut_file) =
         staged_tray_shortcut_commands(&app_name, exe, shortcut_icon_location.as_deref())?;
+    let tray_shortcut_setup = if crate::common::is_litermm() {
+        "".to_owned()
+    } else {
+        format!(
+            "{tray_shortcut_commands}\ncopy /Y \"%RUSTDESK_OUTPUT_DIR%\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\\"\n"
+        )
+    };
     let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
     let script = format!(
         "
 chcp 65001
 taskkill /F /IM {app_name}.exe{filter}
-{tray_shortcut_commands}
-copy /Y \"%RUSTDESK_OUTPUT_DIR%\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\\"
-{import_config}
+{tray_shortcut_setup}{import_config}
 {create_service}
     ",
         import_config = get_import_config(exe),
@@ -3662,6 +3681,13 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
     } else {
         "".to_owned()
     };
+    let remove_tray_shortcut_cmd = if crate::common::is_litermm() {
+        format!(
+            "if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\"\n"
+        )
+    } else {
+        "".to_owned()
+    };
 
     // No need to check the install option here, `is_rd_printer_installed` rarely fails.
     let is_printer_installed = remote_printer::is_rd_printer_installed(&app_name).unwrap_or(false);
@@ -3692,7 +3718,7 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
 chcp 65001
 sc stop {app_name}
 taskkill /F /IM {app_name}.exe{filter}
-{reg_cmd}
+{remove_tray_shortcut_cmd}{reg_cmd}
 {copy_exe}
 {rename_exe}
 {remove_meta_toml}
@@ -3712,7 +3738,9 @@ taskkill /F /IM {app_name}.exe{filter}
         b: true,
         f: Box::new(move || {
             let is_root = is_root();
-            if tray_sessions.is_empty() {
+            if crate::common::is_litermm() {
+                log::info!("Skipping tray process restore for LiteRMM");
+            } else if tray_sessions.is_empty() {
                 log::info!("No tray process found.");
             } else {
                 log::info!(
@@ -4153,7 +4181,7 @@ fn run_after_run_cmds(silent: bool) {
             .creation_flags(winapi::um::winbase::CREATE_NO_WINDOW)
             .spawn());
     }
-    if Config::get_option("stop-service") != "Y" {
+    if !crate::common::is_litermm() && Config::get_option("stop-service") != "Y" {
         allow_err!(std::process::Command::new(&exe).arg("--tray").spawn());
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
