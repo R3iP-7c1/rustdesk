@@ -130,6 +130,8 @@ pub fn init_sodium() {
 
 pub fn global_init() -> bool {
     init_sodium();
+    #[cfg(windows)]
+    apply_litermm_unattended_defaults();
     #[cfg(all(target_os = "linux", feature = "drm"))]
     crate::platform::linux::dispatch_wayland_display_probe();
     #[cfg(target_os = "linux")]
@@ -1239,6 +1241,37 @@ pub fn get_app_name() -> String {
 #[inline]
 pub fn is_rustdesk() -> bool {
     hbb_common::config::APP_NAME.read().unwrap().eq("RustDesk")
+}
+
+#[inline]
+pub fn is_litermm() -> bool {
+    hbb_common::config::APP_NAME.read().unwrap().eq("LiteRMM")
+}
+
+#[cfg(any(windows, test))]
+fn litermm_unattended_defaults(app_name: &str) -> &'static [(&'static str, &'static str)] {
+    if app_name != "LiteRMM" {
+        return &[];
+    }
+    &[
+        (keys::OPTION_APPROVE_MODE, "password"),
+        (keys::OPTION_VERIFICATION_METHOD, "use-permanent-password"),
+        ("allow-hide-cm", "Y"),
+    ]
+}
+
+#[cfg(windows)]
+fn apply_litermm_unattended_defaults() {
+    let defaults = litermm_unattended_defaults(&get_app_name());
+    if defaults.is_empty() {
+        return;
+    }
+    let mut settings = config::DEFAULT_SETTINGS.write().unwrap();
+    for (key, value) in defaults {
+        settings
+            .entry((*key).to_owned())
+            .or_insert_with(|| (*value).to_owned());
+    }
 }
 
 #[inline]
@@ -3110,6 +3143,18 @@ mod tests {
         self,
         time::{interval, interval_at, sleep, Duration, Instant, Interval},
     };
+
+    #[test]
+    fn litermm_unattended_defaults_only_apply_to_litermm() {
+        assert!(litermm_unattended_defaults("RustDesk").is_empty());
+        let defaults = litermm_unattended_defaults("LiteRMM");
+        assert!(defaults.contains(&(keys::OPTION_APPROVE_MODE, "password")));
+        assert!(defaults.contains(&(
+            keys::OPTION_VERIFICATION_METHOD,
+            "use-permanent-password",
+        )));
+        assert!(defaults.contains(&("allow-hide-cm", "Y")));
+    }
 
     #[test]
     fn relay_uuid_rejects_control_bytes_but_not_other_id_formats() {
